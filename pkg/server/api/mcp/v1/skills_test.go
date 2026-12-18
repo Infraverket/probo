@@ -26,8 +26,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -256,6 +258,82 @@ func TestSkillCatalog_HTTPExtensionMethods(t *testing.T) {
 
 		assert.True(t, forwarded)
 		assert.Equal(t, http.StatusAccepted, rec.Code)
+	})
+
+	t.Run("notification without id returns 202 with empty body", func(t *testing.T) {
+		forwarded = false
+		body, err := json.Marshal(
+			map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "skills/list",
+				"params":  map[string]any{},
+			},
+		)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		assert.False(t, forwarded)
+		assert.Equal(t, http.StatusAccepted, rec.Code)
+		assert.Empty(t, rec.Body.Bytes())
+	})
+
+	t.Run("null id returns -32600 invalid request", func(t *testing.T) {
+		out := callRPC(
+			t,
+			map[string]any{
+				"jsonrpc": "2.0",
+				"id":      nil,
+				"method":  "skills/list",
+				"params":  map[string]any{},
+			},
+		)
+		errObj := out["error"].(map[string]any)
+		assert.Equal(t, float64(-32600), errObj["code"])
+	})
+
+	t.Run("non-2.0 jsonrpc version forwards to next", func(t *testing.T) {
+		forwarded = false
+		body, err := json.Marshal(
+			map[string]any{
+				"jsonrpc": "1.0",
+				"id":      8,
+				"method":  "skills/list",
+				"params":  map[string]any{},
+			},
+		)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		assert.True(t, forwarded)
+		assert.Equal(t, http.StatusAccepted, rec.Code)
+	})
+
+	t.Run("oversized body forwards intact without full buffering", func(t *testing.T) {
+		payload := strings.Repeat("x", maxSkillsRPCBodyBytes+1024)
+		var gotBody string
+		streamingHandler := catalog.wrapHTTPHandler(
+			http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				b, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				gotBody = string(b)
+				w.WriteHeader(http.StatusAccepted)
+			}),
+			logger,
+		)
+
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(payload))
+		rec := httptest.NewRecorder()
+		streamingHandler.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusAccepted, rec.Code)
+		assert.Equal(t, len(payload), len(gotBody))
+		assert.Equal(t, payload, gotBody)
 	})
 }
 

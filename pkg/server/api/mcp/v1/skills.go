@@ -59,8 +59,16 @@ const (
 	methodSkillsGet              = "skills/get"
 	methodResourcesDirectoryRead = "resources/directory/read"
 
-	jsonRPCInvalidParamsCode = -32602
+	jsonRPCInvalidRequestCode = -32600
+	jsonRPCInvalidParamsCode  = -32602
+
+	maxSkillsRPCBodyBytes = 64 * 1024
 )
+
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
 
 type (
 	skillResource struct {
@@ -379,14 +387,21 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 			return
 		}
 
-		body, err := io.ReadAll(req.Body)
+		origBody := req.Body
+		buf, err := io.ReadAll(io.LimitReader(origBody, maxSkillsRPCBodyBytes+1))
 		if err != nil {
+			req.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), origBody), Closer: origBody}
 			next.ServeHTTP(w, req)
 			return
 		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
+		if len(buf) > maxSkillsRPCBodyBytes {
+			req.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), origBody), Closer: origBody}
+			next.ServeHTTP(w, req)
+			return
+		}
+		req.Body = readCloser{Reader: bytes.NewReader(buf), Closer: origBody}
 
-		trimmed := bytes.TrimSpace(body)
+		trimmed := bytes.TrimSpace(buf)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
 			next.ServeHTTP(w, req)
 			return
@@ -398,6 +413,11 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 			return
 		}
 
+		if env.JSONRPC != "2.0" {
+			next.ServeHTTP(w, req)
+			return
+		}
+
 		switch env.Method {
 		case methodSkillsList, methodSkillsGet, methodResourcesDirectoryRead:
 		default:
@@ -405,7 +425,29 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 			return
 		}
 
+		idBytes := bytes.TrimSpace(env.ID)
+		if len(idBytes) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+
 		ctx := req.Context()
+		if !isValidJSONRPCID(idBytes) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(
+				jsonRPCResponseEnvelope{
+					JSONRPC: "2.0",
+					ID:      json.RawMessage("null"),
+					Error: &jsonRPCErrorObject{
+						Code:    jsonRPCInvalidRequestCode,
+						Message: "invalid request: id must be a string or number",
+					},
+				},
+			)
+			return
+		}
+
 		logger.InfoCtx(
 			ctx,
 			fmt.Sprintf("mcp %q method started", env.Method),
@@ -552,6 +594,18 @@ func parentSkillURI(uri string) string {
 		return uri
 	}
 	return skillURIScheme + trimmed[:idx]
+}
+
+func isValidJSONRPCID(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	switch raw[0] {
+	case '"', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return true
+	default:
+		return false
+	}
 }
 
 func appendUniqueResource(dirs map[string][]*mcp.Resource, parentURI string, res *mcp.Resource) {
