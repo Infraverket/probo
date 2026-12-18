@@ -118,19 +118,29 @@ func NewMux(
 		feedbackClient:        feedback.client(logger),
 	}
 
-	// Tools are registered once for this process, so clients should not
-	// listen for list changes. Logging is omitted because it is deprecated,
-	// and a non-nil Capabilities value replaces the SDK default that would
-	// advertise it.
+	// Tools and resources are registered once for this process, so clients
+	// should not listen for list changes. Logging is omitted because it is
+	// deprecated, and a non-nil Capabilities value replaces the SDK default
+	// that would advertise it.
+	capabilities := &mcp.ServerCapabilities{
+		Tools:     &mcp.ToolCapabilities{ListChanged: false},
+		Resources: &mcp.ResourceCapabilities{ListChanged: false},
+	}
+	capabilities.AddExtension(
+		skillsExtensionID,
+		map[string]any{"directoryRead": true},
+	)
+
 	mcpServer := server.New(
 		resolver,
 		mcpgenmcp.WithRecoverFunc(mcpx.NewRecoverFunc(logger)),
 		mcpgenmcp.WithServerOptions(&mcp.ServerOptions{
-			Capabilities: &mcp.ServerCapabilities{
-				Tools: &mcp.ToolCapabilities{ListChanged: false},
-			},
+			Capabilities: capabilities,
 		}),
 	)
+
+	skills := mustLoadSkillCatalog()
+	skills.registerResources(mcpServer)
 
 	configureFeedbackTool(mcpServer, feedback)
 
@@ -140,14 +150,17 @@ func NewMux(
 	getServer := func(r *http.Request) *mcp.Server { return mcpServer }
 	eventStore := mcp.NewMemoryEventStore(nil)
 
-	handler := mcp.NewStreamableHTTPHandler(
-		getServer,
-		&mcp.StreamableHTTPOptions{
-			Stateless: true,
-			// SessionTimeout: 30 * time.Minute,
-			EventStore: eventStore,
-			Logger:     mcpx.NewSlogLogger(logger.Named("transport")),
-		},
+	handler := skills.wrapHTTPHandler(
+		mcp.NewStreamableHTTPHandler(
+			getServer,
+			&mcp.StreamableHTTPOptions{
+				Stateless: true,
+				// SessionTimeout: 30 * time.Minute,
+				EventStore: eventStore,
+				Logger:     mcpx.NewSlogLogger(logger.Named("transport")),
+			},
+		),
+		logger,
 	)
 
 	r := chi.NewMux()
