@@ -167,15 +167,18 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 			if walkErr != nil {
 				return walkErr
 			}
+
 			if !d.IsDir() && d.Name() == skillManifestFile {
 				dir := path.Dir(p)
 				if dir == root {
 					return fmt.Errorf("skill %q must live in a named subdirectory", p)
 				}
+
 				if slices.Contains(served, path.Base(dir)) {
 					skillDirs = append(skillDirs, dir)
 				}
 			}
+
 			return nil
 		},
 	)
@@ -217,6 +220,7 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 		if !ok || strings.TrimSpace(name) == "" {
 			return nil, fmt.Errorf("skill %q frontmatter missing string name", manifestPath)
 		}
+
 		if path.Base(skillPath) != name {
 			return nil, fmt.Errorf("skill %q directory name %q does not match frontmatter name %q", manifestPath, path.Base(skillPath), name)
 		}
@@ -227,6 +231,7 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 		}
 
 		var resources []skillResource
+
 		err = fs.WalkDir(
 			fsys,
 			dir,
@@ -243,9 +248,11 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 					if rel != "" {
 						dirURI = dirURI + "/" + rel
 					}
+
 					if _, exists := catalog.directories[dirURI]; !exists {
 						catalog.directories[dirURI] = []*mcp.Resource{}
 					}
+
 					if rel != "" {
 						parentURI := parentSkillURI(dirURI)
 						appendUniqueResource(
@@ -258,6 +265,7 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 							},
 						)
 					}
+
 					return nil
 				}
 
@@ -280,6 +288,7 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 				mimeType, isText := detectSkillFileMIME(p)
 				resName := d.Name()
 				resDesc := ""
+
 				if rel == skillManifestFile {
 					resName = name
 					resDesc = description
@@ -337,6 +346,7 @@ func newSkillCatalog(fsys fs.FS, root string, served []string) (*skillCatalog, e
 		catalog.files,
 		func(i, j int) bool { return catalog.files[i].uri < catalog.files[j].uri },
 	)
+
 	for _, children := range catalog.directories {
 		sort.Slice(
 			children,
@@ -388,17 +398,22 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 		}
 
 		origBody := req.Body
+
 		buf, err := io.ReadAll(io.LimitReader(origBody, maxSkillsRPCBodyBytes+1))
 		if err != nil {
 			req.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), origBody), Closer: origBody}
 			next.ServeHTTP(w, req)
+
 			return
 		}
+
 		if len(buf) > maxSkillsRPCBodyBytes {
 			req.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(buf), origBody), Closer: origBody}
 			next.ServeHTTP(w, req)
+
 			return
 		}
+
 		req.Body = readCloser{Reader: bytes.NewReader(buf), Closer: origBody}
 
 		trimmed := bytes.TrimSpace(buf)
@@ -432,6 +447,7 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 		}
 
 		ctx := req.Context()
+
 		if !isValidJSONRPCID(idBytes) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -445,6 +461,7 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 					},
 				},
 			)
+
 			return
 		}
 
@@ -458,6 +475,7 @@ func (c *skillCatalog) wrapHTTPHandler(next http.Handler, logger *log.Logger) ht
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+
 		if err := json.NewEncoder(w).Encode(resp); err != nil {
 			logger.ErrorCtx(
 				ctx,
@@ -491,6 +509,7 @@ func (c *skillCatalog) handleRPC(env jsonRPCRequestEnvelope, ttlMs int) jsonRPCR
 				Code:    jsonRPCInvalidParamsCode,
 				Message: "invalid params: uri is required",
 			}
+
 			return resp
 		}
 
@@ -500,6 +519,7 @@ func (c *skillCatalog) handleRPC(env jsonRPCRequestEnvelope, ttlMs int) jsonRPCR
 				Code:    jsonRPCInvalidParamsCode,
 				Message: fmt.Sprintf("unknown skill URI: %s", params.URI),
 			}
+
 			return resp
 		}
 
@@ -517,6 +537,7 @@ func (c *skillCatalog) handleRPC(env jsonRPCRequestEnvelope, ttlMs int) jsonRPCR
 				Code:    jsonRPCInvalidParamsCode,
 				Message: "invalid params: uri is required",
 			}
+
 			return resp
 		}
 
@@ -526,6 +547,7 @@ func (c *skillCatalog) handleRPC(env jsonRPCRequestEnvelope, ttlMs int) jsonRPCR
 				Code:    jsonRPCInvalidParamsCode,
 				Message: fmt.Sprintf("unknown directory URI: %s", params.URI),
 			}
+
 			return resp
 		}
 
@@ -548,6 +570,7 @@ func parseSkillFrontmatter(raw []byte) (map[string]any, error) {
 
 	rest := text[len("---\n"):]
 	before, _, ok := strings.Cut(rest, "\n---\n")
+
 	var block string
 	if ok {
 		block = before
@@ -561,6 +584,7 @@ func parseSkillFrontmatter(raw []byte) (map[string]any, error) {
 	if err := yaml.Unmarshal([]byte(block), &fm); err != nil {
 		return nil, fmt.Errorf("cannot unmarshal YAML frontmatter: %w", err)
 	}
+
 	if fm == nil {
 		return nil, fmt.Errorf("empty YAML frontmatter")
 	}
@@ -589,10 +613,12 @@ func detectSkillFileMIME(p string) (string, bool) {
 
 func parentSkillURI(uri string) string {
 	trimmed := strings.TrimPrefix(uri, skillURIScheme)
+
 	idx := strings.LastIndex(trimmed, "/")
 	if idx < 0 {
 		return uri
 	}
+
 	return skillURIScheme + trimmed[:idx]
 }
 
@@ -600,6 +626,7 @@ func isValidJSONRPCID(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
 	}
+
 	switch raw[0] {
 	case '"', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 		return true
@@ -614,5 +641,6 @@ func appendUniqueResource(dirs map[string][]*mcp.Resource, parentURI string, res
 			return
 		}
 	}
+
 	dirs[parentURI] = append(dirs[parentURI], res)
 }

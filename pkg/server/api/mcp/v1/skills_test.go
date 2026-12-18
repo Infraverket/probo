@@ -84,11 +84,13 @@ func TestSkillCatalog_ResourcesReadAndDigestMatch(t *testing.T) {
 
 	serverSession, err := srv.Connect(ctx, serverTransport, nil)
 	require.NoError(t, err)
+
 	defer func() { _ = serverSession.Close() }()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
 	clientSession, err := client.Connect(ctx, clientTransport, nil)
 	require.NoError(t, err)
+
 	defer func() { _ = clientSession.Close() }()
 
 	listed, err := clientSession.ListResources(ctx, &mcp.ListResourcesParams{})
@@ -119,8 +121,10 @@ func TestSkillCatalog_HTTPExtensionMethods(t *testing.T) {
 	logger := log.NewLogger()
 
 	var forwarded bool
+
 	next := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		forwarded = true
+
 		w.WriteHeader(http.StatusAccepted)
 	})
 	handler := catalog.wrapHTTPHandler(next, logger)
@@ -133,6 +137,7 @@ func TestSkillCatalog_HTTPExtensionMethods(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+
 		rec := httptest.NewRecorder()
 
 		handler.ServeHTTP(rec, req)
@@ -140,6 +145,7 @@ func TestSkillCatalog_HTTPExtensionMethods(t *testing.T) {
 
 		var out map[string]any
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+
 		return out
 	}
 
@@ -207,6 +213,7 @@ func TestSkillCatalog_HTTPExtensionMethods(t *testing.T) {
 
 		first := resources[0].(map[string]any)
 		second := resources[1].(map[string]any)
+
 		assert.Equal(t, "skill://architecture-diagrams/SKILL.md", first["uri"])
 		assert.Equal(t, "text/markdown", first["mimeType"])
 		assert.Equal(t, "skill://architecture-diagrams/references", second["uri"])
@@ -316,12 +323,16 @@ func TestSkillCatalog_HTTPExtensionMethods(t *testing.T) {
 
 	t.Run("oversized body forwards intact without full buffering", func(t *testing.T) {
 		payload := strings.Repeat("x", maxSkillsRPCBodyBytes+1024)
+
 		var gotBody string
+
 		streamingHandler := catalog.wrapHTTPHandler(
 			http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				b, err := io.ReadAll(req.Body)
 				require.NoError(t, err)
+
 				gotBody = string(b)
+
 				w.WriteHeader(http.StatusAccepted)
 			}),
 			logger,
