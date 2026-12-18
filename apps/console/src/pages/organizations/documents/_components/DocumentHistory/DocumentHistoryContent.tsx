@@ -45,7 +45,9 @@ export const documentHistoryContentQuery = graphql`
             content {
               prosemirror @required(action: THROW)
             }
-            # The sidebar's approvers and signatories read this query too.
+            # The sidebar's properties, approvers, and signatories read this query too.
+            # eslint-disable-next-line relay/must-colocate-fragment-spreads
+            ...DocumentPropertiesSection_version
             # eslint-disable-next-line relay/must-colocate-fragment-spreads
             ...DocumentPeopleSections_version
           }

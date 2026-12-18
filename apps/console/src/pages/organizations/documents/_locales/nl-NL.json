@@ -93,6 +93,7 @@
       "title": "Eigenschappen",
       "type": "Type",
       "classification": "Classificatie",
+      "effectiveDate": "Ingangsdatum",
       "approvers": "Goedkeurders",
       "none": "Geen",
       "addApprover": "Goedkeurder toevoegen",

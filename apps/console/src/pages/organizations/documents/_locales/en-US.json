@@ -93,6 +93,7 @@
       "title": "Properties",
       "type": "Type",
       "classification": "Classification",
+      "effectiveDate": "Effective date",
       "approvers": "Approvers",
       "none": "None",
       "addApprover": "Add approver",

@@ -140,6 +140,7 @@ const (
 	// DocumentVersion actions
 	ActionDocumentVersionGet          = "core:document-version:get"
 	ActionDocumentVersionList         = "core:document-version:list"
+	ActionDocumentVersionUpdate       = "core:document-version:update"
 	ActionDocumentVersionExportPDF    = "core:document-version:export-pdf"
 	ActionDocumentVersionSign         = "core:document-version:sign"
 	ActionDocumentVersionVoidApproval = "core:document-version:void-approval"

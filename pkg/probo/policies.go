@@ -242,7 +242,7 @@ var CompliancePortalManagerPolicy = policy.NewPolicy(
 	policy.Allow(
 		ActionDocumentGet, ActionDocumentList, ActionDocumentUpdate,
 		ActionFileUpload,
-		ActionDocumentVersionGet, ActionDocumentVersionList,
+		ActionDocumentVersionGet, ActionDocumentVersionList, ActionDocumentVersionUpdate,
 		ActionAuditGet, ActionAuditList, ActionAuditUpdate,
 		ActionAuditFrameworkMappingCreate, ActionAuditFrameworkMappingDelete,
 		ActionAuditProgramGet, ActionAuditProgramList,

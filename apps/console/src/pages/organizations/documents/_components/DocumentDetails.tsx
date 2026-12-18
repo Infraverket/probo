@@ -139,7 +139,11 @@ export function DocumentDetails({
           <ScrollArea.Root className={side()}>
             <ScrollArea.Viewport className={viewport()}>
               <ScrollArea.Content className={cards()}>
-                <DocumentPropertiesSection documentKey={document} />
+                <DocumentPropertiesSection
+                  documentKey={document}
+                  viewingRevision={viewingRevision}
+                  revisionQueryRef={viewingRevision ? revisionQueryRef : null}
+                />
                 <DocumentPeopleSections
                   documentKey={document}
                   viewingRevision={viewingRevision}

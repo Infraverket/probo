@@ -99,6 +99,7 @@ type (
 		Content            string
 		Classification     coredata.DocumentClassification
 		DocumentType       coredata.DocumentType
+		EffectiveDate      *time.Time
 		DefaultApproverIDs []gid.GID
 		// StartingMajor and StartingMinor set the version number the first
 		// published version takes, for a document that already has a version
@@ -113,7 +114,13 @@ type (
 		Content            *string
 		Classification     *coredata.DocumentClassification
 		DocumentType       *coredata.DocumentType
+		EffectiveDate      **time.Time
 		DefaultApproverIDs *[]gid.GID
+	}
+
+	UpdateDocumentVersionRequest struct {
+		DocumentVersionID gid.GID
+		EffectiveDate     **time.Time
 	}
 
 	RequestSignatureRequest struct {
@@ -728,6 +735,7 @@ func (s *DocumentService) Create(
 		DocumentType:   req.DocumentType,
 		Orientation:    coredata.DocumentVersionOrientationPortrait,
 		Content:        content,
+		EffectiveDate:  req.EffectiveDate,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -2272,6 +2280,11 @@ func (s *DocumentService) Update(
 				changed = true
 			}
 
+			if req.EffectiveDate != nil && document.CurrentPublishedMajor == nil && !equalTimePtr(*req.EffectiveDate, document.EffectiveDate) {
+				document.EffectiveDate = *req.EffectiveDate
+				changed = true
+			}
+
 			var sanitizedContent string
 
 			if req.Content != nil {
@@ -2342,6 +2355,7 @@ func (s *DocumentService) Update(
 			metadataChanged := req.Title != nil ||
 				req.Classification != nil ||
 				req.DocumentType != nil ||
+				req.EffectiveDate != nil ||
 				req.DefaultApproverIDs != nil
 			if metadataChanged {
 				document.UpdatedAt = now
@@ -2921,6 +2935,7 @@ func (s *DocumentService) prepareLiveDocumentExport(
 		DocumentType:   document.DocumentType,
 		Content:        content,
 		Orientation:    document.Orientation,
+		EffectiveDate:  document.EffectiveDate,
 		CreatedAt:      document.UpdatedAt,
 		UpdatedAt:      document.UpdatedAt,
 	}
@@ -3275,6 +3290,7 @@ func renderDocumentPDF(
 		Minor:                       version.Minor,
 		Classification:              classification,
 		Approvers:                   input.approverNames,
+		EffectiveDate:               version.EffectiveDate,
 		PublishedAt:                 version.PublishedAt,
 		CompanyHorizontalLogoBase64: horizontalLogoBase64,
 		Landscape:                   isLandscape,
@@ -3582,6 +3598,85 @@ func (s *DocumentService) liveDocumentChanged(
 	return changed, nil
 }
 
+// defaultEffectiveDate stamps a version that has no manual effective date with
+// the time it takes effect.
+func defaultEffectiveDate(version *coredata.DocumentVersion, at time.Time) {
+	if version.EffectiveDate == nil {
+		version.EffectiveDate = &at
+	}
+}
+
+func (s *DocumentService) UpdateVersion(
+	ctx context.Context,
+	scope coredata.Scoper,
+	req UpdateDocumentVersionRequest,
+) (*coredata.DocumentVersion, error) {
+	documentVersion := &coredata.DocumentVersion{}
+
+	err := s.svc.pg.WithTx(
+		ctx,
+		func(ctx context.Context, tx pg.Tx) error {
+			if err := documentVersion.LoadByID(ctx, tx, scope, req.DocumentVersionID); err != nil {
+				return fmt.Errorf("cannot load document version %q: %w", req.DocumentVersionID, err)
+			}
+
+			document := &coredata.Document{}
+			if err := document.LoadByID(ctx, tx, scope, documentVersion.DocumentID); err != nil {
+				return fmt.Errorf("cannot load document %q: %w", documentVersion.DocumentID, err)
+			}
+
+			if document.ArchivedAt != nil {
+				return &collaboration.ErrDocumentArchived{}
+			}
+
+			if req.EffectiveDate == nil || equalTimePtr(*req.EffectiveDate, documentVersion.EffectiveDate) {
+				return nil
+			}
+
+			now := time.Now()
+			documentVersion.EffectiveDate = *req.EffectiveDate
+			documentVersion.UpdatedAt = now
+
+			if err := documentVersion.Update(ctx, tx, scope); err != nil {
+				return fmt.Errorf("cannot update document version: %w", err)
+			}
+
+			isLatestPublished := document.CurrentPublishedMajor != nil &&
+				document.CurrentPublishedMinor != nil &&
+				*document.CurrentPublishedMajor == documentVersion.Major &&
+				*document.CurrentPublishedMinor == documentVersion.Minor
+
+			if isLatestPublished {
+				document.EffectiveDate = documentVersion.EffectiveDate
+				document.UpdatedAt = now
+
+				if err := document.Update(ctx, tx, scope); err != nil {
+					return fmt.Errorf("cannot sync document effective date: %w", err)
+				}
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return documentVersion, nil
+}
+
+func equalTimePtr(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+
+	if a == nil || b == nil {
+		return false
+	}
+
+	return a.Equal(*b)
+}
+
 func (s *DocumentService) insertSnapshot(
 	ctx context.Context,
 	scope coredata.Scoper,
@@ -3627,6 +3722,11 @@ func (s *DocumentService) insertSnapshot(
 		return nil, err
 	}
 
+	var effectiveDate *time.Time
+	if document.CurrentPublishedMajor == nil {
+		effectiveDate = document.EffectiveDate
+	}
+
 	now := time.Now()
 	version := &coredata.DocumentVersion{
 		ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
@@ -3639,6 +3739,7 @@ func (s *DocumentService) insertSnapshot(
 		DocumentType:   document.DocumentType,
 		Content:        content,
 		Orientation:    document.Orientation,
+		EffectiveDate:  effectiveDate,
 		Status:         status,
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -3652,8 +3753,11 @@ func (s *DocumentService) insertSnapshot(
 
 	if status == coredata.DocumentVersionStatusPublished {
 		version.PublishedAt = &now
+		defaultEffectiveDate(version, now)
+
 		document.CurrentPublishedMajor = &major
 		document.CurrentPublishedMinor = &minorNumber
+		document.EffectiveDate = version.EffectiveDate
 		document.UpdatedAt = now
 
 		if err := document.Update(ctx, tx, scope); err != nil {
@@ -3692,6 +3796,9 @@ func (s *DocumentService) finalizePublish(
 		documentVersion.Changelog = *changelog
 	}
 
+	defaultEffectiveDate(documentVersion, now)
+
+	document.EffectiveDate = documentVersion.EffectiveDate
 	document.UpdatedAt = now
 	documentVersion.Status = coredata.DocumentVersionStatusPublished
 	documentVersion.PublishedAt = &now

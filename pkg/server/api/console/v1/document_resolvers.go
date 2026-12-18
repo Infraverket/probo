@@ -1182,6 +1182,7 @@ func (r *mutationResolver) CreateDocument(ctx context.Context, input types.Creat
 			Content:            content,
 			Classification:     input.Classification,
 			DocumentType:       input.DocumentType,
+			EffectiveDate:      input.EffectiveDate,
 			DefaultApproverIDs: input.DefaultApproverIds,
 			StartingMajor:      input.StartingMajor,
 			StartingMinor:      input.StartingMinor,
@@ -1226,6 +1227,7 @@ func (r *mutationResolver) UpdateDocument(ctx context.Context, input types.Updat
 			Content:            input.Content,
 			Classification:     input.Classification,
 			DocumentType:       input.DocumentType,
+			EffectiveDate:      gqlx.UnwrapOmittable(input.EffectiveDate),
 			DefaultApproverIDs: defaultApproverIDs,
 		},
 	)
@@ -1257,6 +1259,40 @@ func (r *mutationResolver) UpdateDocument(ctx context.Context, input types.Updat
 
 	return &types.UpdateDocumentPayload{
 		Document: types.NewDocument(document),
+	}, nil
+}
+
+// UpdateDocumentVersion is the resolver for the updateDocumentVersion field.
+func (r *mutationResolver) UpdateDocumentVersion(ctx context.Context, input types.UpdateDocumentVersionInput) (*types.UpdateDocumentVersionPayload, error) {
+	scope, err := r.authorize(ctx, input.DocumentVersionID, probo.ActionDocumentVersionUpdate)
+	if err != nil {
+		return nil, err
+	}
+
+	documentVersion, err := r.probo.Documents.UpdateVersion(
+		ctx,
+		scope,
+		probo.UpdateDocumentVersionRequest{
+			DocumentVersionID: input.DocumentVersionID,
+			EffectiveDate:     gqlx.UnwrapOmittable(input.EffectiveDate),
+		},
+	)
+	if err != nil {
+		if errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, gqlx.NotFound(ctx, err)
+		}
+
+		if errArchived, ok := errors.AsType[*collaboration.ErrDocumentArchived](err); ok {
+			return nil, gqlx.Conflict(ctx, errArchived)
+		}
+
+		r.logger.ErrorCtx(ctx, "cannot update document version", log.Error(err))
+
+		return nil, gqlx.Internal(ctx)
+	}
+
+	return &types.UpdateDocumentVersionPayload{
+		DocumentVersion: types.NewDocumentVersion(documentVersion),
 	}, nil
 }
 
